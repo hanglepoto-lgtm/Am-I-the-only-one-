@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>색깔 블록만 밟기</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+      background: #1e272e;
+      color: #ffffff;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    header {
+      padding: 12px 16px;
+      background: #1e272e;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .scores {
+      display: flex;
+      gap: 14px;
+      font-size: 15px;
+    }
+    .score-num {
+      font-weight: 700;
+      color: #ffd32a;
+    }
+    .theme-btn {
+      background: #2f3640;
+      color: #f5f6fa;
+      border: 1px solid #576574;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    .timer-wrap {
+      width: 100%;
+      height: 8px;
+      background: #2f3640;
+    }
+    .timer-bar {
+      width: 100%;
+      height: 100%;
+      background: #0be881;
+      transition: background-color 0.2s;
+    }
+    .board {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      grid-template-rows: repeat(6, 1fr);
+      gap: 5px;
+      padding: 5px;
+      background: #596275;
+    }
+    .tile {
+      background: #b2bec3;
+      border-radius: 4px;
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.28),
+                  inset 0 -3px 0 rgba(0, 0, 0, 0.2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      cursor: pointer;
+    }
+    .tile.target-red {
+      background: #d63031;
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.3),
+                  inset 0 -3px 0 rgba(0, 0, 0, 0.28);
+    }
+    .tile.target-white {
+      background: #f5f6fa;
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.9),
+                  inset 0 -3px 0 rgba(0, 0, 0, 0.16);
+    }
+    .tile.active-row {
+      outline: 2px solid rgba(255, 211, 42, 0.65);
+      outline-offset: -2px;
+    }
+    .tile.wrong {
+      background: #2d3436;
+      color: #ff7675;
+      font-weight: 700;
+    }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.76);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      gap: 16px;
+    }
+    .overlay.hidden {
+      display: none;
+    }
+    .overlay h2 {
+      font-size: 26px;
+    }
+    .overlay p {
+      font-size: 16px;
+      color: #dfe6e9;
+      line-height: 1.5;
+    }
+    .restart-btn {
+      background: #ffd32a;
+      color: #1e272e;
+      border: none;
+      border-radius: 12px;
+      padding: 14px 34px;
+      font-size: 18px;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="scores">
+      <div>걸음 <span id="score" class="score-num">0</span></div>
+      <div>최고 <span id="best" class="score-num">0</span></div>
+    </div>
+    <button id="themeBtn" class="theme-btn">목표: 빨간 블록</button>
+  </header>
+
+  <div class="timer-wrap">
+    <div id="timerBar" class="timer-bar"></div>
+  </div>
+
+  <div id="board" class="board"></div>
+
+  <div id="overlay" class="overlay hidden">
+    <h2 id="endTitle">게임 종료</h2>
+    <p id="endMsg"></p>
+    <button id="restartBtn" class="restart-btn">다시 걷기</button>
+  </div>
+
+  <script>
+    const COLS = 4; // 가로 블록 개수
+    const ROWS = 6; // 세로 줄 개수
+
+    const boardEl = document.getElementById('board');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const timerBar = document.getElementById('timerBar');
+    const themeBtn = document.getElementById('themeBtn');
+    const overlay = document.getElementById('overlay');
+    const endMsg = document.getElementById('endMsg');
+    const restartBtn = document.getElementById('restartBtn');
+
+    let rows = [];
+    let score = 0;
+    let bestScore = 0;
+    let theme = 'red';
+    let isPlaying = false;
+    let isGameOver = false;
+    let timeLeft = 100;
+    let lastTime = 0;
+    let rafId = null;
+    let audioCtx = null;
+
+    try {
+      bestScore = Number(localStorage.getItem('tileStepBest')) || 0;
+    } catch (e) {
+      bestScore = 0;
+    }
+    bestEl.textContent = bestScore;
+
+    function playSound(freq, duration) {
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) {}
+    }
+
+    function randomCol() {
+      return Math.floor(Math.random() * COLS);
+    }
+
+    function initGame() {
+      cancelAnimationFrame(rafId);
+      rows = [];
+      for (let i = 0; i < ROWS; i++) {
+        rows.push(randomCol());
+      }
+      score = 0;
+      timeLeft = 100;
+      isPlaying = false;
+      isGameOver = false;
+      scoreEl.textContent = '0';
+      timerBar.style.width = '100%';
+      timerBar.style.backgroundColor = '#0be881';
+      overlay.classList.add('hidden');
+      renderBoard();
+    }
+
+    function renderBoard() {
+      boardEl.innerHTML = '';
+      for (let r = ROWS - 1; r >= 0; r--) {
+        for (let c = 0; c < COLS; c++) {
+          const tile = document.createElement('div');
+          tile.className = 'tile';
+
+          if (c === rows[r]) {
+            tile.classList.add(theme === 'red' ? 'target-red' : 'target-white');
+          }
+
+          if (r === 0) {
+            tile.classList.add('active-row');
+            if (c === rows[0] && !isPlaying && score === 0) {
+              tile.textContent = '👟';
+            }
+            tile.addEventListener('pointerdown', (e) => {
+              e.preventDefault();
+              handleTap(c, tile);
+            });
+          }
+
+          boardEl.appendChild(tile);
+        }
+      }
+    }
+
+    function handleTap(col, tileEl) {
+      if (isGameOver) return;
+
+      if (col === rows[0]) {
+        if (!isPlaying) {
+          isPlaying = true;
+          lastTime = performance.now();
+          rafId = requestAnimationFrame(tick);
+        }
+        score++;
+        scoreEl.textContent = score;
+        if (score > bestScore) {
+          bestScore = score;
+          bestEl.textContent = bestScore;
+          try {
+            localStorage.setItem('tileStepBest', String(bestScore));
+          } catch (e) {}
+        }
+        playSound(440 + Math.min(score * 6, 300), 0.08);
+        rows.shift();
+        rows.push(randomCol());
+        timeLeft = 100;
+        renderBoard();
+      } else {
+        tileEl.classList.add('wrong');
+        tileEl.textContent = '✕';
+        playSound(150, 0.25);
+        endGame('회색 바닥을 밟아버렸어요!');
+      }
+    }
+
+    function tick(now) {
+      if (!isPlaying || isGameOver) return;
+      const dt = (now - lastTime) / 1000;
+      lastTime = now;
+
+      // 점수가 오를수록 제한시간 게이지가 빨라짐
+      const drainSpeed = Math.min(45 + score * 1.8, 175);
+      timeLeft -= drainSpeed * dt;
+
+      if (timeLeft <= 0) {
+        timerBar.style.width = '0%';
+        playSound(150, 0.25);
+        endGame('시간 초과! 발걸음이 멈췄어요.');
+        return;
+      }
+
+      timerBar.style.width = timeLeft + '%';
+      if (timeLeft < 25) {
+        timerBar.style.backgroundColor = '#ff5e57';
+      } else if (timeLeft < 50) {
+        timerBar.style.backgroundColor = '#ffa801';
+      } else {
+        timerBar.style.backgroundColor = '#0be881';
+      }
+
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function endGame(reason) {
+      isGameOver = true;
+      isPlaying = false;
+      cancelAnimationFrame(rafId);
+      endMsg.innerHTML = reason + '<br>총 ' + score + '걸음 이동했습니다.';
+      overlay.classList.remove('hidden');
+    }
+
+    themeBtn.addEventListener('click', () => {
+      theme = theme === 'red' ? 'white' : 'red';
+      themeBtn.textContent = theme === 'red' ? '목표: 빨간 블록' : '목표: 흰색 블록';
+      renderBoard();
+    });
+
+    restartBtn.addEventListener('click', initGame);
+
+    initGame();
+  </script>
+</body>
+</html>
